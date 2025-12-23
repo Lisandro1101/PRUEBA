@@ -8,12 +8,16 @@
         "**/.*",
         "**/node_modules/**"
       ],
-      "rewrites": []
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ]
     },
     {
       "target": "app-juego",
-      // 🐛 CORRECCIÓN: Apunta al directorio de construcción del juego.
-      "public": "juego/dist",       
+      "public": "public",       
       "ignore": [
         "firebase.json",
         "**/.*",
@@ -26,8 +30,7 @@
         }
       ]
     }
-  ],  
-  // 🐛 CORRECCIÓN: Se añadió la coma que faltaba aquí.
+  ],
   "functions": [
     {
       "source": "functions",

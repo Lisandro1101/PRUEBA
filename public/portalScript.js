@@ -20,7 +20,7 @@ const app = initializeApp(firebaseConfig);
 const database = getDatabase(app);
 const storage = getStorage(app); 
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
+const MAX_FILE_SIZE = 200 * 1024 * 1024; // 50 MB
 
 // =======================================================================
 // VARIABLES GLOBALES DE ARQUITECTURA (NUEVO)
@@ -328,6 +328,27 @@ async function loadEventConfig(eventId) {
             const parentDiv = gamesMenuToggle.parentElement;
             if (parentDiv) parentDiv.style.display = 'none';
         }
+        // ⭐️ NUEVO: Ocultar también el botón de ranking si los juegos están deshabilitados.
+        const rankingTrophyBtn = document.getElementById('ranking-trophy-btn');
+        if (rankingTrophyBtn) {
+            rankingTrophyBtn.style.display = 'none';
+        }
+    }
+
+    // --- NUEVO: Ocultar la subida de archivos si está deshabilitada ---
+    if (config.features && config.features.camera_enabled === false) {
+        // ⭐️ CORRECCIÓN: En lugar de ocultar todo el formulario,
+        // ocultamos solo los elementos relacionados con la subida de archivos.
+        const photoInputWrapper = document.getElementById('guest-file-photo')?.closest('.file-input-wrapper');
+        const videoInputWrapper = document.getElementById('guest-file-video')?.closest('.file-input-wrapper');
+        const fileNameDisplay = document.getElementById('file-name-display');
+
+        if (photoInputWrapper) {
+            photoInputWrapper.style.display = 'none';
+        }
+        if (videoInputWrapper) {
+            videoInputWrapper.style.display = 'none';
+        }
     }
 }
 
@@ -611,15 +632,18 @@ function handleGuestName() {
 
     if (!modal || !form || !input || !messageTextarea) return;
 
-    // Usamos sessionStorage para que el nombre se guarde solo durante la sesión actual.
+    // Usamos localStorage para que la identidad persista si cierran el navegador.
     const storageKey = `guestName_${EVENT_ID}`;
-    const storedName = sessionStorage.getItem(storageKey);
+    const storedName = localStorage.getItem(storageKey);
     const guestUniqueIdKey = `guestUniqueId_${EVENT_ID}`; // Key for unique ID
-    let storedUniqueId = sessionStorage.getItem(guestUniqueIdKey);
+    let storedUniqueId = localStorage.getItem(guestUniqueIdKey);
 
     if (!storedUniqueId) {
-        storedUniqueId = crypto.randomUUID(); // Generate a UUID
-        sessionStorage.setItem(guestUniqueIdKey, storedUniqueId);
+        // Generar ID robusto
+        storedUniqueId = (typeof crypto !== 'undefined' && crypto.randomUUID) 
+            ? crypto.randomUUID() 
+            : `guest-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+        localStorage.setItem(guestUniqueIdKey, storedUniqueId);
     }
     GUEST_UNIQUE_ID = storedUniqueId;
 
@@ -635,11 +659,46 @@ function handleGuestName() {
         modal.style.display = 'flex'; // Mostramos el modal si no hay nombre.
     }
 
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = input.value.trim();
         if (name) {
-            sessionStorage.setItem(storageKey, name);
+            // ⭐️ NUEVO: Verificar si el nombre ya está en uso en la lista global de invitados
+            let isTaken = false;
+            const guestsRef = dbRef(database, `events/${EVENT_ID}/data/guests`);
+
+            try {
+                const snapshot = await get(guestsRef);
+                if (snapshot.exists()) {
+                    snapshot.forEach(child => {
+                        const val = child.val();
+                        // Si el nombre coincide Y el ID único es diferente, entonces está ocupado.
+                        if (val.name && val.name.toLowerCase() === name.toLowerCase()) {
+                            if (val.uniqueId !== GUEST_UNIQUE_ID) {
+                                isTaken = true;
+                            }
+                        }
+                    });
+                }
+            } catch (error) {
+                console.warn("No se pudo verificar unicidad del nombre (Error de permisos o red). Se permite el acceso.", error);
+                // Si falla la verificación, dejamos pasar al usuario para no bloquear la fiesta.
+            }
+
+            if (isTaken) {
+                alert('Este nombre ya está en uso por otro invitado. Por favor, elige otro.');
+                return;
+            }
+
+            // ⭐️ NUEVO: Registrar al invitado en la base de datos
+            try {
+                await push(guestsRef, { name: name, uniqueId: GUEST_UNIQUE_ID, timestamp: Date.now() });
+            } catch (error) {
+                console.warn("No se pudo registrar el invitado globalmente (Error de permisos).", error);
+            }
+
+            localStorage.setItem(storageKey, name);
+            localStorage.setItem(`playerName_${EVENT_ID}`, name); // ⭐️ Sincronizar con script.js para los juegos
             updateUIWithName(name);
             modal.style.display = 'none';
         }
@@ -735,7 +794,7 @@ function initializePortal() {
                 return;
             }
             if (file && file.size > MAX_FILE_SIZE) {
-                alert('El archivo es demasiado grande. Límite: 10MB.');
+                alert('El archivo es demasiado grande.');
                 return;
             }
 
